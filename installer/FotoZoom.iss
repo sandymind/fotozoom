@@ -2,7 +2,7 @@
 ; Build:  installer\build.ps1   (publish app + compile installer)
 
 #define AppName      "FotoZoom"
-#define AppVersion   "1.6.3"
+#define AppVersion   "1.6.4"
 #define AppPublisher "Sandy Mind"
 #define AppExe       "FotoZoom.exe"
 #define ProgId       "SandyMind.FotoZoom.Image"

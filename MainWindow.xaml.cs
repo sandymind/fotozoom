@@ -123,6 +123,7 @@ public partial class MainWindow : Window
                 case "esc": MoreMenu.IsOpen = false; break;
                 case "settings": Dispatcher.BeginInvoke(new Action(OpenSettings)); break;
                 case "about": Dispatcher.BeginInvoke(new Action(() => new AboutWindow { Owner = this }.ShowDialog())); break;
+                case "qris": Dispatcher.BeginInvoke(new Action(() => { var a = new AboutWindow { Owner = this }; a.ContentRendered += (_, _) => a.Dispatcher.BeginInvoke(new Action(a.OpenQris)); a.ShowDialog(); })); break;
                 case "wait": break;
                 case "delask": Dispatcher.BeginInvoke(new Action(() => _ = DeleteCurrent())); break;
                 case "cancel": foreach (Window w in OwnedWindows) w.Close(); break;

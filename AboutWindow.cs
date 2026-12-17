@@ -86,6 +86,11 @@ sealed class AboutWindow : Window
         donate.Children.Add(new TextBlock { Text = "Dukung via Saweria", FontWeight = FontWeights.SemiBold, Foreground = Rgb(0x14, 0x14, 0x14) });
         col.Children.Add(MakeButton(donate, Amber, AmberHover, null, () => Open(Donate)));
 
+        var qris = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        qris.Children.Add(new TextBlock { Text = "", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16, Foreground = QrisRed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        qris.Children.Add(new TextBlock { Text = "Dukung via QRIS", FontWeight = FontWeights.SemiBold, Foreground = Rgb(0x14, 0x14, 0x14) });
+        col.Children.Add(MakeButton(qris, Brushes.White, Rgb(0xEC, 0xEE, 0xF1), null, ShowQris));
+
         col.Children.Add(new TextBlock { Text = "© 2026 Sandy Mind · Dibuat di Palu", Foreground = Muted, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) });
 
         var close = MakeButton(new TextBlock { Text = "Tutup" }, Card, CardHover, Line, Close);
@@ -96,7 +101,7 @@ sealed class AboutWindow : Window
 
         Content = col;
         KeyDown += (_, e) => { if (e.Key == Key.Escape || e.Key == Key.Enter) Close(); };
-        SourceInitialized += (_, _) => DarkTitleBar();
+        SourceInitialized += (_, _) => DarkTitleBar(this);
         Loaded += (_, _) => StartCheck();
     }
 
@@ -114,6 +119,73 @@ sealed class AboutWindow : Window
         b.MouseLeave += (_, _) => b.Background = back;
         b.MouseLeftButtonUp += (_, _) => click();
         return b;
+    }
+
+    // ---------- QRIS ----------
+
+    static readonly Brush QrisRed = Rgb(0xE3, 0x1E, 0x2D);
+
+    /// <summary>Jendela kode QRIS Sandy Mind untuk dipindai dengan aplikasi bank / e-wallet.</summary>
+    internal void OpenQris() => ShowQris();
+
+    void ShowQris()
+    {
+        var w = new Window
+        {
+            Title = "Dukung via QRIS", Owner = this, Width = 440, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Background = Bg, Foreground = Brushes.White,
+            FontFamily = new FontFamily("Segoe UI"), FontSize = 13.5, UseLayoutRounding = true,
+        };
+        var p = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
+        p.Children.Add(new TextBlock
+        {
+            Text = "Pindai dengan aplikasi bank atau e-wallet apa pun yang mendukung QRIS (GoPay, OVO, DANA, ShopeePay, mobile banking). Nominal bebas. Terima kasih!",
+            TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Muted, FontSize = 12.5, LineHeight = 19, Margin = new Thickness(0, 0, 0, 12),
+        });
+        p.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(10), ClipToBounds = true, Background = Brushes.White,
+            Child = new Image { Source = Load("assets/qris.jpg"), Stretch = Stretch.Uniform },
+        });
+        RenderOptions.SetBitmapScalingMode(p.Children[1], BitmapScalingMode.HighQuality);
+
+        var row = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        var save = MakeButton(new TextBlock { Text = "Simpan gambar…" }, Card, CardHover, Line, () => SaveQris(w));
+        var close = MakeButton(new TextBlock { Text = "Tutup" }, Card, CardHover, Line, w.Close);
+        save.Margin = close.Margin = new Thickness(0);
+        Grid.SetColumn(close, 2);
+        row.Children.Add(save);
+        row.Children.Add(close);
+        p.Children.Add(row);
+
+        w.Content = p;
+        w.KeyDown += (_, e) => { if (e.Key == Key.Escape || e.Key == Key.Enter) w.Close(); };
+        w.SourceInitialized += (_, _) => DarkTitleBar(w);
+        w.ShowDialog();
+    }
+
+    static void SaveQris(Window owner)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = "QRIS-Sandy-Mind.jpg", Filter = "Gambar JPEG|*.jpg", DefaultExt = ".jpg",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (dlg.ShowDialog(owner) != true) return;
+        try
+        {
+            using var s = Application.GetResourceStream(new Uri("pack://application:,,,/assets/qris.jpg")).Stream;
+            using var f = File.Create(dlg.FileName);
+            s.CopyTo(f);
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex);
+            MessageBox.Show(owner, "Gagal menyimpan gambar:\n" + ex.Message, "FotoZoom", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     // ---------- Cek versi terbaru (GitHub Releases) ----------
@@ -208,10 +280,10 @@ sealed class AboutWindow : Window
     static SolidColorBrush Rgb(byte r, byte g, byte b) { var s = new SolidColorBrush(Color.FromRgb(r, g, b)); s.Freeze(); return s; }
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
-    void DarkTitleBar()
+    static void DarkTitleBar(Window w)
     {
         int on = 1; // title bar gelap (Windows 10 20H1+ / 11)
-        var h = new WindowInteropHelper(this).Handle;
+        var h = new WindowInteropHelper(w).Handle;
         try { if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4); } catch { }
     }
 }
