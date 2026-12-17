@@ -31,6 +31,7 @@ sealed class SlideshowWindow : Window
     readonly SlideStyle _style;
     readonly bool _music;
     readonly double _interval;
+    readonly bool _clear = Store.SlideClear; // latar transparan: desktop terlihat di belakang foto
     readonly Random _rng = new();
 
     readonly Grid _root = new();
@@ -44,9 +45,18 @@ sealed class SlideshowWindow : Window
     TimeSpan _last;
     bool _paused, _closing, _started;
     int _shownIndex, _loadingIndex = -1;
-    Task<BitmapSource?>? _loading;
-    BitmapSource? _ready;
+    Task<Picture?>? _loading;
+    Picture? _ready;
     int _readyIndex = -1;
+
+    /// <summary>Foto yang sudah diturunkan resolusinya untuk layar, plus ukuran asli (setelah diputar) untuk batas zoom.</summary>
+    sealed class Picture
+    {
+        public BitmapSource Bmp = null!;
+        public int Ow, Oh;
+        public BitmapSource? Backdrop; // latar buram halus; null untuk gambar transparan
+        public bool Transparent;
+    }
 
     BeatMeter? _beat;
     bool _weStartedMusic;
@@ -57,9 +67,11 @@ sealed class SlideshowWindow : Window
     {
         public FrameworkElement El = null!;
         public double Start, Dur, Fade;
-        public double Iw, Ih, Z0, Z1, Fx0, Fy0, Fx1, Fy1; // Ken Burns
+        public double Iw, Ih, Z0, Z1, Fx0, Fy0, Fx1, Fy1; // Ken Burns (Z dalam satuan piksel hasil decode)
+        public Image? Img;                                // foto utama (Ken Burns / Irama)
         public Point From, To; public double R0, R1;       // Meja foto
-        public double LeaveAt = -1;
+        public double LeaveAt = -1, LeaveDur = 0.9;
+        public bool Covers; // menutupi seluruh layar secara pekat: foto lama di bawahnya boleh dibuang tanpa fade
     }
     readonly List<Slide> _slides = new();
 
@@ -78,7 +90,13 @@ sealed class SlideshowWindow : Window
         Background = Brushes.Black;
         Title = "FotoZoom Slideshow";
 
-        if (style == SlideStyle.Table)
+        if (_clear)
+        {
+            // Alfa 1/255: tak terlihat, tapi klik tetap ditangkap jendela ini (tidak tembus ke desktop).
+            AllowsTransparency = true;
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        }
+        else if (style == SlideStyle.Table)
         {
             // Meja kayu gelap dengan cahaya lampu di tengah.
             Background = new RadialGradientBrush(
@@ -182,7 +200,7 @@ sealed class SlideshowWindow : Window
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    static BitmapSource? LoadScaled(string path, int longSide, int extraRotation)
+    static Picture? LoadScaled(string path, int longSide, int extraRotation)
     {
         int exif = 0, pw, ph;
         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -211,7 +229,10 @@ sealed class SlideshowWindow : Window
             bi.EndInit();
         }
         bi.Freeze();
-        return bi;
+        bool turned = Store.Mod360(exif + extraRotation) is 90 or 270;
+        BitmapSource? backdrop = null; bool transparent = false;
+        try { backdrop = MakeBackdrop(bi, out transparent); } catch (Exception ex) { App.LogError(ex); }
+        return new Picture { Bmp = bi, Ow = turned ? ph : pw, Oh = turned ? pw : ph, Backdrop = backdrop, Transparent = transparent };
     }
 
     int Wrap(int i) => ((i % _files.Length) + _files.Length) % _files.Length;
@@ -227,7 +248,7 @@ sealed class SlideshowWindow : Window
 
         // Pembukaan / penutupan: fade seluruh layar.
         double targetOp = _closing ? 0 : 1;
-        _root.Opacity += (targetOp - _root.Opacity) * Math.Min(1, dt * (_closing ? 9 : 4));
+        _root.Opacity += (targetOp - _root.Opacity) * Math.Min(1, dt * (_closing ? 5 : 4));
         if (_closing && _root.Opacity < 0.02) { Close(); return; }
 
         if (!_paused) _t += dt;
@@ -273,10 +294,10 @@ sealed class SlideshowWindow : Window
             if (_loading == null && _readyIndex < 0) StartLoad(_started ? _shownIndex + 1 : _shownIndex);
             return;
         }
-        var bmp = _ready;
+        var loaded = _ready;
         _shownIndex = _readyIndex;
         _ready = null; _readyIndex = -1;
-        AddSlide(bmp);
+        AddSlide(loaded);
         _slideStart = _t;
         _started = true;
         StartLoad(_shownIndex + 1); // siapkan foto berikutnya
@@ -296,9 +317,18 @@ sealed class SlideshowWindow : Window
 
     // ---------- Membuat & menggerakkan slide ----------
 
-    void AddSlide(BitmapSource bmp)
+    /// <summary>
+    /// Skala maksimum (per piksel hasil decode) agar foto tidak diperbesar melebihi Store.ZoomLimit % dari ukuran aslinya
+    /// di layar fisik (memperhitungkan skala DPI). ZoomLimit 0 = tanpa batas.
+    /// </summary>
+    double MaxZoom(double iw, int originalWidth) =>
+        Store.ZoomLimit <= 0 || originalWidth <= 0 ? double.PositiveInfinity : Store.ZoomLimit / 100.0 * originalWidth / (iw * _dpi);
+
+    void AddSlide(Picture loaded)
     {
+        var bmp = loaded.Bmp;
         double iw = bmp.PixelWidth, ih = bmp.PixelHeight;
+        double zMax = MaxZoom(iw, loaded.Ow);
         var s = new Slide { Start = _t, Iw = iw, Ih = ih };
         switch (_style)
         {
@@ -307,23 +337,44 @@ sealed class SlideshowWindow : Window
             {
                 var img = new Image { Source = bmp, Stretch = Stretch.Fill, Width = iw, Height = ih, RenderTransform = new MatrixTransform() };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                s.El = img;
+                var box = new Canvas { Width = _w, Height = _h, ClipToBounds = true, Background = _clear ? null : Brushes.Black };
+                double cover = Math.Max(_w / iw, _h / ih);
+                double lo, hi;
+                if (zMax >= cover)
+                {
+                    // Cukup besar untuk memenuhi layar: zoom secukupnya, tidak melewati batas ketajaman.
+                    lo = cover * (1.0 + _rng.NextDouble() * 0.04);
+                    hi = Math.Min(cover * (1.12 + _rng.NextDouble() * 0.14), zMax);
+                    lo = Math.Min(lo, hi);
+                    s.Covers = !_clear || !loaded.Transparent;
+                }
+                else
+                {
+                    // Terlalu kecil: tampil di ukuran tajam maksimum, di tengah, di atas latar buram warnanya sendiri.
+                    box.Children.Add(Ambient(loaded.Backdrop));
+                    hi = zMax;
+                    lo = zMax * 0.9;
+                    s.Covers = !_clear;
+                }
+                box.Children.Add(img);
+                s.El = box;
+                s.Img = img;
                 bool zoomIn = _rng.NextDouble() < 0.6;
-                double a = 1.0 + _rng.NextDouble() * 0.04, b = a + 0.12 + _rng.NextDouble() * 0.1;
-                s.Z0 = zoomIn ? a : b; s.Z1 = zoomIn ? b : a;
+                s.Z0 = zoomIn ? lo : hi; s.Z1 = zoomIn ? hi : lo;
                 s.Fx0 = _rng.NextDouble(); s.Fy0 = _rng.NextDouble();
                 s.Fx1 = _rng.NextDouble(); s.Fy1 = _rng.NextDouble();
-                s.Fade = _style == SlideStyle.Rhythm ? 0.35 : 1.6;
+                s.Fade = _style == SlideStyle.Rhythm ? 0.7 : 2.2;
                 s.Dur = (_style == SlideStyle.Rhythm ? _interval * 1.7 : _interval) + s.Fade + 1;
                 break;
             }
             case SlideStyle.Frame:
-                s.El = BuildFrame(bmp, iw, ih);
-                s.Fade = 1.2;
+                s.El = BuildFrame(bmp, loaded.Transparent ? null : loaded.Backdrop, iw, ih, zMax);
+                s.Covers = !_clear;
+                s.Fade = 1.8;
                 s.Dur = _interval + s.Fade + 1;
                 break;
             case SlideStyle.Table:
-                s.El = BuildPrint(bmp, iw, ih, out var size);
+                s.El = BuildPrint(bmp, iw, ih, zMax, loaded.Transparent, out var size);
                 double side = _rng.Next(4) switch { 0 => -1, 1 => 1, 2 => -2, _ => 2 };
                 s.To = new Point(_w * (0.2 + _rng.NextDouble() * 0.6), _h * (0.22 + _rng.NextDouble() * 0.56));
                 s.From = Math.Abs(side) == 1
@@ -337,29 +388,106 @@ sealed class SlideshowWindow : Window
                 s.Dur = s.Fade;
                 break;
         }
+        if (_style != SlideStyle.Table)
+        {
+            // Foto baru menutupi layar: foto lama cukup diam di bawah (crossfade sempurna, tanpa redup di tengah).
+            // Kalau tidak menutupi (transparan / latar transparan): foto lama memudar bersamaan, kurva sama.
+            foreach (var old in _slides)
+                if (old.LeaveAt < 0 && !s.Covers) { old.LeaveAt = _t; old.LeaveDur = s.Fade; }
+        }
         _stage.Children.Add(s.El);
         _slides.Add(s);
         UpdateSlide(s);
     }
 
-    FrameworkElement BuildFrame(BitmapSource bmp, double iw, double ih)
+    /// <summary>
+    /// Latar seukuran layar dari versi foto yang sudah diburamkan (dibuat di latar, lihat MakeBackdrop).
+    /// Gambar transparan tidak punya backdrop: latarnya gelap polos, bukan "bayangan" karakternya.
+    /// </summary>
+    Grid Ambient(BitmapSource? backdrop)
     {
-        var grid = new Grid { Width = _w, Height = _h };
-        // Latar: versi mini foto yang diperbesar = buram alami, murah untuk dirender.
-        var tiny = new TransformedBitmap(bmp, new ScaleTransform(48 / iw, 48 / iw));
-        tiny.Freeze();
-        var amb = new Image { Source = tiny, Stretch = Stretch.UniformToFill, Opacity = 0.5 };
-        RenderOptions.SetBitmapScalingMode(amb, BitmapScalingMode.HighQuality);
-        grid.Children.Add(amb);
-        grid.Children.Add(new Border { Background = new RadialGradientBrush(Color.FromArgb(0x30, 0, 0, 0), Color.FromArgb(0xC0, 0, 0, 0)) });
+        var grid = new Grid { Width = _w, Height = _h, ClipToBounds = true };
+        if (_clear) return grid; // latar transparan: tanpa latar sama sekali
+        grid.Background = Brushes.Black; // dasar pekat: foto lama tidak tembus lalu hilang mendadak
+        if (backdrop != null)
+        {
+            var amb = new Image { Source = backdrop, Stretch = Stretch.UniformToFill, Opacity = 0.5 };
+            RenderOptions.SetBitmapScalingMode(amb, BitmapScalingMode.Linear); // sudah buram: bilinear = halus, tanpa kotak-kotak
+            grid.Children.Add(amb);
+            grid.Children.Add(new Border { Background = new RadialGradientBrush(Color.FromArgb(0x30, 0, 0, 0), Color.FromArgb(0xC0, 0, 0, 0)) });
+        }
+        else
+        {
+            grid.Children.Add(new Border { Background = new RadialGradientBrush(Color.FromRgb(0x1C, 0x1D, 0x21), Colors.Black) { RadiusX = 0.7, RadiusY = 0.8 } });
+        }
+        return grid;
+    }
 
-        double s = Math.Min(_w * 0.8 / iw, _h * 0.8 / ih);
+    /// <summary>
+    /// Versi foto 96 px yang diburamkan (box blur 3×, ≈ gaussian) untuk latar. Null bila gambar punya bagian transparan
+    /// (PNG/WebP tanpa latar), karena latar dari gambar seperti itu hanya jadi bayangan buram karakternya.
+    /// </summary>
+    static BitmapSource? MakeBackdrop(BitmapSource src, out bool transparent)
+    {
+        double k = 96.0 / Math.Max(src.PixelWidth, src.PixelHeight);
+        var small = new FormatConvertedBitmap(new TransformedBitmap(src, new ScaleTransform(k, k)), PixelFormats.Pbgra32, null, 0);
+        int w = small.PixelWidth, h = small.PixelHeight, stride = w * 4;
+        var px = new byte[stride * h];
+        small.CopyPixels(px, stride, 0);
+
+        int clear = 0;
+        for (int i = 3; i < px.Length; i += 4) if (px[i] < 240) clear++;
+        transparent = clear > w * h * 0.02;
+        if (transparent) return null;
+
+        var tmp = new byte[px.Length];
+        for (int pass = 0; pass < 3; pass++)
+        {
+            Blur(px, tmp, w, h, horizontal: true, r: 4);
+            Blur(tmp, px, w, h, horizontal: false, r: 4);
+        }
+        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, stride);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    /// <summary>Box blur satu arah (piksel 4 byte), tepi di-clamp.</summary>
+    static void Blur(byte[] src, byte[] dst, int w, int h, bool horizontal, int r)
+    {
+        int lines = horizontal ? h : w, len = horizontal ? w : h;
+        int n = 2 * r + 1;
+        var sum = new int[4];
+        for (int line = 0; line < lines; line++)
+        {
+            int At(int i) => horizontal ? (line * w + i) * 4 : (i * w + line) * 4;
+            for (int c = 0; c < 4; c++) sum[c] = 0;
+            for (int i = -r; i <= r; i++)
+            {
+                int p = At(Math.Min(Math.Max(i, 0), len - 1));
+                for (int c = 0; c < 4; c++) sum[c] += src[p + c];
+            }
+            for (int i = 0; i < len; i++)
+            {
+                int o = At(i);
+                for (int c = 0; c < 4; c++) dst[o + c] = (byte)(sum[c] / n);
+                int add = At(Math.Min(i + r + 1, len - 1)), sub = At(Math.Max(i - r, 0));
+                for (int c = 0; c < 4; c++) sum[c] += src[add + c] - src[sub + c];
+            }
+        }
+    }
+
+    FrameworkElement BuildFrame(BitmapSource bmp, BitmapSource? backdrop, double iw, double ih, double zMax)
+    {
+        var grid = Ambient(backdrop);
+        // 0.8 layar, tapi jangan melewati batas ketajaman (animasi membesar sampai 1.03×).
+        double s = Math.Min(Math.Min(_w * 0.8 / iw, _h * 0.8 / ih), zMax / 1.03);
         double pad = Math.Round(_h * 0.016);
         var img = new Image { Source = bmp, Width = iw * s, Height = ih * s, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         var frame = new Border
         {
-            Child = img, Background = Brushes.White, Padding = new Thickness(pad),
+            // Gambar transparan: tanpa kertas putih, bayangan mengikuti bentuk gambarnya.
+            Child = img, Background = backdrop != null ? Brushes.White : null, Padding = new Thickness(backdrop != null ? pad : 0),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 40, ShadowDepth = 10, Opacity = 0.6, RenderingBias = RenderingBias.Performance },
             RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(),
@@ -369,16 +497,17 @@ sealed class SlideshowWindow : Window
         return grid;
     }
 
-    FrameworkElement BuildPrint(BitmapSource bmp, double iw, double ih, out Size size)
+    /// <summary>Foto cetak di meja. Gambar transparan (tanpa latar) tidak diberi kertas: potongannya langsung, bayangan mengikuti bentuknya.</summary>
+    FrameworkElement BuildPrint(BitmapSource bmp, double iw, double ih, double zMax, bool transparent, out Size size)
     {
-        double s = Math.Min(_w * 0.28 / iw, _h * 0.34 / ih);
+        double s = Math.Min(Math.Min(_w * 0.28 / iw, _h * 0.34 / ih), zMax);
         double pad = Math.Round(_h * 0.012);
         var img = new Image { Source = bmp, Width = iw * s, Height = ih * s, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         var print = new Border
         {
-            Child = img, Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xF8, 0xF2)),
-            Padding = new Thickness(pad, pad, pad, pad * 3.4), CornerRadius = new CornerRadius(2),
+            Child = img, Background = transparent ? null : new SolidColorBrush(Color.FromRgb(0xFA, 0xF8, 0xF2)),
+            Padding = transparent ? new Thickness(0) : new Thickness(pad, pad, pad, pad * 3.4), CornerRadius = new CornerRadius(2),
             Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 7, Opacity = 0.55, Direction = 300, RenderingBias = RenderingBias.Performance },
             RenderTransformOrigin = new Point(0.5, 0.5),
         };
@@ -387,15 +516,15 @@ sealed class SlideshowWindow : Window
         g.Children.Add(new RotateTransform());
         g.Children.Add(new TranslateTransform());
         print.RenderTransform = g;
-        size = new Size(iw * s + pad * 2, ih * s + pad * 4.4);
+        size = transparent ? new Size(iw * s, ih * s) : new Size(iw * s + pad * 2, ih * s + pad * 4.4);
         return print;
     }
 
     void UpdateSlide(Slide s)
     {
         double age = _t - s.Start;
-        double fadeIn = Smooth(age / s.Fade);
-        double leave = s.LeaveAt >= 0 ? 1 - Smooth((_t - s.LeaveAt) / 0.9) : 1;
+        double fadeIn = Smoother(age / s.Fade);
+        double leave = s.LeaveAt >= 0 ? 1 - Smoother((_t - s.LeaveAt) / s.LeaveDur) : 1;
         double p = Clamp01(age / s.Dur);
 
         switch (_style)
@@ -404,11 +533,12 @@ sealed class SlideshowWindow : Window
             case SlideStyle.Rhythm:
             {
                 double e = _style == SlideStyle.Rhythm ? p : EaseInOut(p);
-                double cover = Math.Max(_w / s.Iw, _h / s.Ih);
-                double z = cover * Lerp(s.Z0, s.Z1, e);
+                double z = Lerp(s.Z0, s.Z1, e);
                 double sw = s.Iw * z, sh = s.Ih * z;
-                double x = (_w - sw) * Lerp(s.Fx0, s.Fx1, e), y = (_h - sh) * Lerp(s.Fy0, s.Fy1, e);
-                ((MatrixTransform)s.El.RenderTransform).Matrix = new Matrix(z, 0, 0, z, x, y);
+                // Sisi yang lebih besar dari layar digeser perlahan; sisi yang lebih kecil diletakkan di tengah.
+                double x = sw > _w ? (_w - sw) * Lerp(s.Fx0, s.Fx1, e) : (_w - sw) / 2;
+                double y = sh > _h ? (_h - sh) * Lerp(s.Fy0, s.Fy1, e) : (_h - sh) / 2;
+                ((MatrixTransform)s.Img!.RenderTransform).Matrix = new Matrix(z, 0, 0, z, x, y);
                 s.El.Opacity = fadeIn * leave;
                 break;
             }
@@ -449,12 +579,12 @@ sealed class SlideshowWindow : Window
             for (int i = 0; i < _slides.Count - keep; i++)
                 if (_slides[i].LeaveAt < 0) _slides[i].LeaveAt = _t;
         }
-        else if (_t - newest.Start >= newest.Fade)
+        else if (newest.Covers && _t - newest.Start >= newest.Fade)
         {
-            // Foto baru sudah tampil penuh: foto lama tidak terlihat lagi, buang.
-            for (int i = 0; i < _slides.Count - 1; i++) _slides[i].LeaveAt = _t - 10;
+            // Foto baru sudah pekat menutupi layar: foto lama tidak terlihat lagi, buang.
+            for (int i = 0; i < _slides.Count - 1; i++) { _slides[i].LeaveAt = _t - 100; _slides[i].LeaveDur = 0.01; }
         }
-        foreach (var s in _slides.Where(s => s.LeaveAt >= 0 && _t - s.LeaveAt >= 0.9).ToArray())
+        foreach (var s in _slides.Where(s => s.LeaveAt >= 0 && _t - s.LeaveAt >= s.LeaveDur).ToArray())
         {
             _stage.Children.Remove(s.El);
             _slides.Remove(s);
@@ -529,6 +659,8 @@ sealed class SlideshowWindow : Window
     static double Clamp01(double v) => v < 0 ? 0 : v > 1 ? 1 : v;
     static double Lerp(double a, double b, double t) => a + (b - a) * t;
     static double Smooth(double t) { t = Clamp01(t); return t * t * (3 - 2 * t); }
+    /// <summary>Smootherstep: awal dan akhir lebih landai dari smoothstep, transisi terasa lebih lembut.</summary>
+    static double Smoother(double t) { t = Clamp01(t); return t * t * t * (t * (t * 6 - 15) + 10); }
     static double EaseInOut(double t) => 0.5 - 0.5 * Math.Cos(Math.PI * Clamp01(t));
     static double EaseOutCubic(double t) { t = 1 - Clamp01(t); return 1 - t * t * t; }
     static double EaseOutBack(double t)

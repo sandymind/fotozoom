@@ -433,8 +433,11 @@ public partial class MainWindow : Window
         ShowBar(false);
         var w = new SlideshowWindow(_files, Math.Max(0, CurrentIndex()), style, music ?? Store.Music) { Owner = this };
         _show = w;
+        // Viewer di belakang disembunyikan (penting untuk latar transparan: yang terlihat harus desktop).
+        w.ContentRendered += (_, _) => Opacity = 0;
         w.Closed += (_, _) =>
         {
+            Opacity = 1;
             _show = null;
             _ = GoTo(w.CurrentIndex); // kembali ke foto terakhir yang tampil
             Activate();

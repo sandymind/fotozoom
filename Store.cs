@@ -22,7 +22,9 @@ static class Store
     public static bool Shadow = true;        // bayangan di belakang foto
     public static bool ConfirmDelete = true; // tanya dulu sebelum memindahkan foto ke Recycle Bin
     public static SlideStyle Style = SlideStyle.KenBurns; // gaya slideshow
-    public static bool Music = false;        // putar/lanjutkan musik YouTube/Spotify saat slideshow
+    public static int ZoomLimit = 125;       // pembesaran maks. slideshow dari ukuran asli foto (%); 0 = isi layar tanpa batas
+    public static bool Music = false;
+    public static bool SlideClear = false;   // slideshow dengan latar transparan (desktop terlihat); default hitam        // putar/lanjutkan musik YouTube/Spotify saat slideshow
 
     sealed class PhotoInfo { public int Rotation; public bool Star; }
     static readonly Dictionary<string, PhotoInfo> Photos = new(StringComparer.OrdinalIgnoreCase);
@@ -48,6 +50,8 @@ static class Store
                         case "confirmDelete": ConfirmDelete = v != "0"; break;
                         case "style" when Enum.TryParse<SlideStyle>(v, out var st): Style = st; break;
                         case "music": Music = v == "1"; break;
+                        case "slideClear": SlideClear = v == "1"; break;
+                        case "zoomLimit" when int.TryParse(v, out var zl): ZoomLimit = zl; break;
                     }
                 }
             if (File.Exists(PhotosFile))
@@ -75,6 +79,8 @@ static class Store
             "confirmDelete=" + (ConfirmDelete ? "1" : "0"),
             "style=" + Style,
             "music=" + (Music ? "1" : "0"),
+            "slideClear=" + (SlideClear ? "1" : "0"),
+            "zoomLimit=" + ZoomLimit,
         });
     }
 
