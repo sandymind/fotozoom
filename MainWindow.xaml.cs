@@ -25,7 +25,7 @@ namespace FotoZoom;
 /// </summary>
 public partial class MainWindow : Window
 {
-    static readonly HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif", ".ico" };
 
     const double Smooth = 16;        // kecepatan pelembutan zoom/geser (lebih besar = lebih cepat)

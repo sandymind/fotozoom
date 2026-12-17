@@ -12,6 +12,7 @@ using System.Windows.Threading;
 namespace FotoZoom;
 
 enum SlideStyle { Normal, KenBurns, Frame, Table, Rhythm }
+enum SaverBg { Black, Desktop, Wallpaper }
 
 /// <summary>
 /// Slideshow layar penuh bergaya. Satu jam animasi (_t) menggerakkan semua efek tiap frame,
@@ -31,7 +32,7 @@ sealed class SlideshowWindow : Window
     readonly SlideStyle _style;
     readonly bool _music;
     readonly double _interval;
-    readonly bool _clear = Store.SlideClear; // latar transparan: desktop terlihat di belakang foto
+    readonly bool _clear; // latar transparan: desktop terlihat di belakang foto
     readonly Random _rng = new();
 
     readonly Grid _root = new();
@@ -75,13 +76,18 @@ sealed class SlideshowWindow : Window
     }
     readonly List<Slide> _slides = new();
 
-    public SlideshowWindow(string[] files, int startIndex, SlideStyle style, bool music)
+    readonly bool _saver;     // mode screensaver: gerakan mouse / tombol apa pun = keluar
+    POINT? _cursor0;
+
+    public SlideshowWindow(string[] files, int startIndex, SlideStyle style, bool music, bool saver = false, double? interval = null, bool? clear = null, Brush? backdrop = null)
     {
+        _saver = saver;
+        _clear = clear ?? Store.SlideClear;
         _files = files;
         _style = style;
         _music = music;
         _shownIndex = startIndex;
-        _interval = Math.Max(2, Store.SlideSeconds);
+        _interval = Math.Max(2, interval ?? Store.SlideSeconds);
 
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -90,7 +96,12 @@ sealed class SlideshowWindow : Window
         Background = Brushes.Black;
         Title = "FotoZoom Slideshow";
 
-        if (_clear)
+        if (_clear && backdrop != null)
+        {
+            // Screensaver di desktop khusus Windows (kosong): "transparan" = wallpaper desktop di belakang foto.
+            Background = backdrop;
+        }
+        else if (_clear)
         {
             // Alfa 1/255: tak terlihat, tapi klik tetap ditangkap jendela ini (tidak tembus ke desktop).
             AllowsTransparency = true;
@@ -151,7 +162,7 @@ sealed class SlideshowWindow : Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         IntPtr ownerHwnd = Owner != null ? new WindowInteropHelper(Owner).Handle : hwnd;
-        var mon = MonitorFromWindow(ownerHwnd, 2);
+        var mon = _saver ? MonitorFromPoint(new POINT(), 1 /*PRIMARY*/) : MonitorFromWindow(ownerHwnd, 2);
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         GetMonitorInfo(mon, ref mi);
         var r = mi.rcMonitor;
@@ -166,7 +177,8 @@ sealed class SlideshowWindow : Window
         _pulseXf.CenterX = _w / 2; _pulseXf.CenterY = _h / 2;
         if (_style == SlideStyle.Rhythm || _music) _beat = new BeatMeter();
         Activate(); Focus();
-        ShowHint("Esc atau klik untuk keluar  ·  ← → ganti foto  ·  Spasi jeda", 3.5);
+        if (_saver) Cursor = Cursors.None;
+        else ShowHint("Esc atau klik untuk keluar  ·  ← → ganti foto  ·  Spasi jeda", 3.5);
         StartLoad(_shownIndex);
         CompositionTarget.Rendering += OnFrame;
     }
@@ -248,8 +260,15 @@ sealed class SlideshowWindow : Window
 
         // Pembukaan / penutupan: fade seluruh layar.
         double targetOp = _closing ? 0 : 1;
-        _root.Opacity += (targetOp - _root.Opacity) * Math.Min(1, dt * (_closing ? 5 : 4));
+        _root.Opacity += (targetOp - _root.Opacity) * Math.Min(1, dt * (_closing ? (_saver ? 14 : 5) : 4));
         if (_closing && _root.Opacity < 0.02) { Close(); return; }
+
+        if (_saver && !IgnoreMouse && !_closing && GetCursorPos(out var cp))
+        {
+            // Screensaver: keluar begitu mouse benar-benar digeser (abaikan getaran kecil).
+            _cursor0 ??= cp;
+            if (Math.Abs(cp.X - _cursor0.Value.X) + Math.Abs(cp.Y - _cursor0.Value.Y) > 12) Finish();
+        }
 
         if (!_paused) _t += dt;
 
@@ -627,6 +646,7 @@ sealed class SlideshowWindow : Window
 
     void OnKey(object sender, KeyEventArgs e)
     {
+        if (_saver) { if (!IgnoreMouse) Finish(); e.Handled = true; return; }
         switch (e.Key)
         {
             case Key.Escape: Finish(); break;
@@ -673,6 +693,9 @@ sealed class SlideshowWindow : Window
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 }

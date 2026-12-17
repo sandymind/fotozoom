@@ -2,7 +2,7 @@
 ; Build:  installer\build.ps1   (publish app + compile installer)
 
 #define AppName      "FotoZoom"
-#define AppVersion   "1.5.1"
+#define AppVersion   "1.6.3"
 #define AppPublisher "Sandy Mind"
 #define AppExe       "FotoZoom.exe"
 #define ProgId       "SandyMind.FotoZoom.Image"
@@ -16,7 +16,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-AppCopyright=Â© 2026 {#AppPublisher}
+AppCopyright=Ã‚Â© 2026 {#AppPublisher}
 VersionInfoVersion={#AppVersion}.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoProductName={#AppName}
@@ -68,6 +68,9 @@ Name: "desktopicon"; Description: "{cm:TaskDesktop}"; GroupDescription: "{cm:Gro
 [Files]
 Source: "{#BinDir}\{#AppExe}";        DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\{#AppExe}.config"; DestDir: "{app}"; Flags: ignoreversion
+; Screensaver Windows = salinan exe yang sama dengan ekstensi .scr
+Source: "{#BinDir}\{#AppExe}";        DestDir: "{app}"; DestName: "FotoZoom.scr"; Flags: ignoreversion
+Source: "{#BinDir}\{#AppExe}.config"; DestDir: "{app}"; DestName: "FotoZoom.scr.config"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Open photos with smooth zoom"
@@ -110,3 +113,20 @@ Root: HKA; Subkey: "{#CapKey}\FileAssociations"; ValueType: string; ValueName: "
 [Run]
 Filename: "ms-settings:defaultapps"; Description: "{cm:RunDefaultApps}"; Flags: postinstall shellexec skipifsilent unchecked
 Filename: "{app}\{#AppExe}"; Description: "{cm:RunApp}"; Flags: postinstall nowait skipifsilent unchecked
+
+[UninstallDelete]
+; Salinan screensaver per-pengguna (dibuat aplikasi saat dipasang tanpa izin admin)
+Type: filesandordirs; Name: "{localappdata}\Programs\FotoZoomSaver"
+
+[Code]
+// Saat uninstall: matikan screensaver Windows bila yang aktif adalah FotoZoom, agar tidak menunjuk file yang hilang.
+// (Salinan di System32, bila ada, tidak bisa dihapus uninstaller per-pengguna; tanpa entri registri ia tidak dipakai.)
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Cur: String;
+begin
+  if CurUninstallStep = usUninstall then
+    if RegQueryStringValue(HKCU, 'Control Panel\Desktop', 'SCRNSAVE.EXE', Cur) then
+      if Pos('fotozoom.scr', Lowercase(Cur)) > 0 then
+        RegDeleteValue(HKCU, 'Control Panel\Desktop', 'SCRNSAVE.EXE');
+end;

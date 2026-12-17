@@ -20,6 +20,8 @@ Photos open with a smooth zoom-in animation on a transparent full-screen layer �
   - *Photo Table* — prints tossed onto a wooden table, piling up
   - *Music Rhythm* — Ken Burns that changes photos on the beat of whatever music is playing
   - Optional background music: resumes your last YouTube / Spotify track and pauses it again when the slideshow ends.
+  - Zoom stays within each photo's resolution (Sharp / Balanced / Fill screen), black or transparent background.
+- **Windows screensaver** — any slideshow style over a folder of your choice (subfolders, shuffle, interval), with a black, live-desktop or wallpaper background. Installing it asks once for admin rights so it appears in Windows' Screen Saver settings.
 
 ## Keyboard
 

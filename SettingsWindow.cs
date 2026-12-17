@@ -162,6 +162,10 @@ sealed class SettingsWindow : Window
         confirm.Unchecked += (_, _) => { Store.ConfirmDelete = false; Apply(); };
         panel.Children.Add(confirm);
 
+        var saver = new Button { Content = "Screensaver…", Height = 32, Margin = new Thickness(0, 18, 0, 0) };
+        saver.Click += (_, _) => new ScreensaverSettingsWindow { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner }.ShowDialog();
+        panel.Children.Add(saver);
+
         var close = new Button
         {
             Content = "Tutup", IsDefault = true, IsCancel = true, Width = 96, Height = 32,

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 
 namespace FotoZoom;
@@ -12,6 +12,8 @@ public partial class App : Application
             LogError(ex.Exception);
             ex.Handled = true; // jangan sampai seluruh penampil tertutup karena satu aksi gagal
         };
+
+        if (Screensaver.TryRun(this, e.Args)) return; // dipanggil sebagai screensaver (/s, /p, /c)
 
         string? path = e.Args.FirstOrDefault();
         if (path == null)

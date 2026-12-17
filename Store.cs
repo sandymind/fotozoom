@@ -23,8 +23,17 @@ static class Store
     public static bool ConfirmDelete = true; // tanya dulu sebelum memindahkan foto ke Recycle Bin
     public static SlideStyle Style = SlideStyle.KenBurns; // gaya slideshow
     public static int ZoomLimit = 125;       // pembesaran maks. slideshow dari ukuran asli foto (%); 0 = isi layar tanpa batas
-    public static bool Music = false;
-    public static bool SlideClear = false;   // slideshow dengan latar transparan (desktop terlihat); default hitam        // putar/lanjutkan musik YouTube/Spotify saat slideshow
+    public static bool Music = false;        // putar/lanjutkan musik YouTube/Spotify saat slideshow
+    public static bool SlideClear = false;   // slideshow dengan latar transparan (desktop terlihat); default hitam
+
+    // Screensaver
+    public static string SaverFolder = "";   // kosong = folder Pictures
+    public static bool SaverSubfolders = true;
+    public static bool SaverShuffle = true;
+    public static SlideStyle SaverStyle = SlideStyle.KenBurns;
+    public static double SaverSeconds = 6;
+    public static SaverBg SaverBackground = SaverBg.Black; // latar screensaver (default hitam: layar tertutup)
+    public static bool SaverClear => SaverBackground != SaverBg.Black;
 
     sealed class PhotoInfo { public int Rotation; public bool Star; }
     static readonly Dictionary<string, PhotoInfo> Photos = new(StringComparer.OrdinalIgnoreCase);
@@ -36,6 +45,7 @@ static class Store
         _loaded = true;
         try
         {
+            bool hasBg = false;
             if (File.Exists(SettingsFile))
                 foreach (var line in File.ReadAllLines(SettingsFile))
                 {
@@ -52,6 +62,16 @@ static class Store
                         case "music": Music = v == "1"; break;
                         case "slideClear": SlideClear = v == "1"; break;
                         case "zoomLimit" when int.TryParse(v, out var zl): ZoomLimit = zl; break;
+                        case "saverFolder": SaverFolder = v; break;
+                        case "saverClear": if (v == "1" && !hasBg) SaverBackground = SaverBg.Desktop; break; // pengaturan lama (≤1.6.2)
+                        case "saverBg":
+                            hasBg = true;
+                            SaverBackground = v switch { "desktop" => SaverBg.Desktop, "wallpaper" => SaverBg.Wallpaper, _ => SaverBg.Black };
+                            break;
+                        case "saverSubfolders": SaverSubfolders = v != "0"; break;
+                        case "saverShuffle": SaverShuffle = v != "0"; break;
+                        case "saverStyle" when Enum.TryParse<SlideStyle>(v, out var ss) && ss != SlideStyle.Normal: SaverStyle = ss; break;
+                        case "saverSeconds" when double.TryParse(v, NumberStyles.Float, Inv, out var d): SaverSeconds = Math.Max(2, Math.Min(60, d)); break;
                     }
                 }
             if (File.Exists(PhotosFile))
@@ -80,6 +100,12 @@ static class Store
             "style=" + Style,
             "music=" + (Music ? "1" : "0"),
             "slideClear=" + (SlideClear ? "1" : "0"),
+            "saverFolder=" + SaverFolder,
+            "saverBg=" + SaverBackground.ToString().ToLowerInvariant(),
+            "saverSubfolders=" + (SaverSubfolders ? "1" : "0"),
+            "saverShuffle=" + (SaverShuffle ? "1" : "0"),
+            "saverStyle=" + SaverStyle,
+            "saverSeconds=" + SaverSeconds.ToString(Inv),
             "zoomLimit=" + ZoomLimit,
         });
     }
