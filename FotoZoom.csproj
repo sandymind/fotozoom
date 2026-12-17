@@ -13,18 +13,19 @@
     <AssemblyName>FotoZoom</AssemblyName>
     <RootNamespace>FotoZoom</RootNamespace>
 
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
     <Company>Sandy Mind</Company>
     <Product>FotoZoom</Product>
     <AssemblyTitle>FotoZoom</AssemblyTitle>
     <Description>FotoZoom - penampil foto ringan</Description>
-    <Copyright>Â© 2026 Sandy Mind</Copyright>
+    <Copyright>Ã‚Â© 2026 Sandy Mind</Copyright>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>none</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="assets\FotoZoom.ico" />
+    <Resource Include="assets\sandymind-logo.png" />
     <Reference Include="System.Drawing" />
     <Using Remove="System.Net.Http" />
   </ItemGroup>

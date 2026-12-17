@@ -122,6 +122,7 @@ public partial class MainWindow : Window
                 case "more": BtnMore.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); break;
                 case "esc": MoreMenu.IsOpen = false; break;
                 case "settings": Dispatcher.BeginInvoke(new Action(OpenSettings)); break;
+                case "about": Dispatcher.BeginInvoke(new Action(() => new AboutWindow { Owner = this }.ShowDialog())); break;
                 case "wait": break;
                 case "delask": Dispatcher.BeginInvoke(new Action(() => _ = DeleteCurrent())); break;
                 case "cancel": foreach (Window w in OwnedWindows) w.Close(); break;
@@ -515,6 +516,7 @@ public partial class MainWindow : Window
         MiEmail.Click += async (_, _) => await EmailPhoto();
         MiFolder.Click += (_, _) => ShowInFolder();
         MiSettings.Click += (_, _) => OpenSettings();
+        MiAbout.Click += (_, _) => new AboutWindow { Owner = this }.ShowDialog();
     }
 
     bool OverBar() => _barShown && Dock.IsMouseOver;

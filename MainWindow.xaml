@@ -296,6 +296,7 @@
                             <MenuItem x:Name="MiEmail" Header="Kirim lewat email…" Tag="&#xE715;" />
                             <MenuItem x:Name="MiFolder" Header="Tampilkan di folder" Tag="&#xE838;" />
                             <MenuItem x:Name="MiSettings" Header="Pengaturan…" Tag="&#xE713;" />
+                            <MenuItem x:Name="MiAbout" Header="Tentang FotoZoom" Tag="&#xE946;" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
